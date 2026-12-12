@@ -38,10 +38,12 @@ export function useProgress(user: { email: string } | null = null) {
     }
     wasSignedIn.current = true
     let current = true
-    accountApi.addProgress(read())
-      .then(saved => { if (current) { writeLocal(inOrder(saved)); setCompleted(inOrder(saved)) } })
+    const sync = () => accountApi.addProgress(read())
+      .then(saved => { if (current) { const merged = inOrder([...read(), ...saved]); writeLocal(merged); setCompleted(merged) } })
       .catch(() => { /* keep showing local progress; the next finished lesson tries again */ })
-    return () => { current = false }
+    void sync()
+    window.addEventListener('online', sync)
+    return () => { current = false; window.removeEventListener('online', sync) }
   }, [email])
 
   const complete = useCallback((id: string) => {

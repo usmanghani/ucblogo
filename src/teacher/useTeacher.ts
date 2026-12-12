@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { askPip } from '../ipad'
 import { activeTurn } from 'eve/events'
 import { useEveAgent, type EveMessage } from 'eve/react'
 import { hasConsent } from './progress'
@@ -104,32 +105,60 @@ export function useTeacher(handlers: TeacherHandlers) {
   }, [userMessages, sentDrawings])
 
   const turnOpen = activeTurn(agent.view) !== undefined
-  const working = turnOpen || agent.status === 'busy'
+  const [local, setLocal] = useState<EveMessage[]>([])
+  const [thinking, setThinking] = useState(false)
+  const pending = useRef<AbortController | null>(null)
+  const working = thinking || turnOpen || agent.status === 'busy'
 
   const send = useCallback(async (text: string, drawings: readonly string[] = []) => {
     setFailure(null)
+    if (window.ReactNativeWebView && (window.pipLocal || !navigator.onLine)) {
+      if (drawings.length) { setFailure('On-device Pip supports text only.'); return }
+      const controller = new AbortController()
+      pending.current = controller
+      const append = (role: 'user' | 'assistant', value: string) => {
+        const message = { id: crypto.randomUUID(), role, parts: [{ type: 'text', text: value }] } as EveMessage
+        setLocal(previous => [...previous, message])
+      }
+      setThinking(true)
+      append('user', text)
+      try {
+        const context = JSON.stringify(handlersRef.current.getPage()).slice(0, 2000)
+        const history = local.slice(-4).map(m => m.role + ': ' + JSON.stringify(m.parts)).join('\n').slice(-950)
+        const answer = await askPip(`Teach Logo. Student asks: ${text.slice(0,1500)}\nWorkspace: ${context}\nRecent chat: ${history}`, controller.signal)
+        if (!controller.signal.aborted) append('assistant', answer)
+      } catch (error) {
+        if (!controller.signal.aborted) setFailure(error instanceof Error ? error.message : 'Pip is unavailable.')
+      } finally {
+        if (pending.current === controller) { pending.current = null; setThinking(false) }
+      }
+      return
+    }
     if (drawings.length) { const position = userCount.current; setSentDrawings(previous => [...previous, { position, image: drawings[0] }]) }
     try {
       await agent.send(drawings.length
         ? [{ type: 'text', text }, ...drawings.map((data, index) => ({ type: 'file' as const, data, mediaType: data.slice(5, data.indexOf(';')), filename: `drawing-${index + 1}.jpg` }))]
         : text)
     } catch (error) { setFailure(describeError(error)) }
-  }, [agent])
+  }, [agent, local])
 
   const stop = useCallback(async () => {
+    if (pending.current) { pending.current.abort(); return }
     try { await agent.cancel() } catch { /* the turn may already have ended */ }
   }, [agent])
 
   const newChat = useCallback(() => {
     try { sessionStorage.removeItem(CHAT_KEY) } catch { /* nothing saved */ }
     handled.current = new Set()
+    pending.current?.abort()
+    setLocal([])
     setSentDrawings([])
     setFailure(null)
     agent.newSession()
   }, [agent])
 
   return useMemo(() => ({
-    messages: agent.messages,
+    messages: local.length ? [...agent.messages, ...local] : agent.messages,
     drawings,
     working,
     resuming: agent.status === 'resuming',
@@ -137,7 +166,7 @@ export function useTeacher(handlers: TeacherHandlers) {
     send,
     stop,
     newChat,
-  }), [agent.messages, agent.status, drawings, working, failure, send, stop, newChat])
+  }), [local, agent.messages, agent.status, drawings, working, failure, send, stop, newChat])
 }
 
 export type Teacher = ReturnType<typeof useTeacher>

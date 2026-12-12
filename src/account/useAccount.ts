@@ -10,10 +10,12 @@ export function useAccount() {
 
   useEffect(() => {
     let current = true
-    accountApi.me()
+    const refresh = () => accountApi.me()
       .then(me => { if (current) setState({ available: me.accounts, user: me.user, ready: true }) })
       .catch(() => { if (current) setState({ available: false, user: null, ready: true }) })
-    return () => { current = false }
+    void refresh()
+    window.addEventListener('online', refresh)
+    return () => { current = false; window.removeEventListener('online', refresh) }
   }, [])
 
   const signIn = useCallback(async (email: string, password: string) => {
