@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "node scripts/prepare-monaco.mjs && vite",
     "build": "npm run build:web",
-    "build:web": "node scripts/prepare-build.mjs && tsc -b && vite build",
+    "build:web": "node scripts/prepare-build.mjs && tsc -b && vite build && node scripts/offline.mjs",
     "build:agent": "eve build",
     "preview": "vite preview",
     "lint": "oxlint",
